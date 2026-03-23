@@ -11,6 +11,8 @@ class Agent {
     this.maxIterations = options.maxIterations || 10;
     this.tools = [];
     this.conversationHistory = [];
+    this.contextSummary = '';
+    this.maxHistoryMessages = options.maxHistoryMessages || 24;
   }
 
   /**
@@ -31,6 +33,102 @@ class Agent {
     this.conversationHistory.push({ role, content });
   }
 
+  extractDigest(messages) {
+    const digest = [];
+
+    for (const message of messages) {
+      const content = typeof message.content === 'string' ? message.content.trim() : '';
+      if (!content) continue;
+
+      if (message.role === 'user') {
+        if (content.startsWith('[工具结果]')) {
+          digest.push(`工具结果: ${content.substring(7, 220)}`);
+        } else if (content.startsWith('技能 "')) {
+          digest.push(`技能反馈: ${content.substring(0, 220)}`);
+        } else if (content.length > 20) {
+          digest.push(`用户需求: ${content.substring(0, 220)}`);
+        }
+      } else if (message.role === 'assistant') {
+        if (content.length > 20) {
+          digest.push(`助手回应: ${content.substring(0, 180)}`);
+        }
+      }
+    }
+
+    return digest.slice(-8).join('\n');
+  }
+
+  buildSessionContext() {
+    const recentMessages = this.conversationHistory.slice(-20);
+    let currentPage = '';
+    let currentTestCase = '';
+    let validatedConclusion = '';
+
+    for (let i = recentMessages.length - 1; i >= 0; i--) {
+      const message = recentMessages[i];
+      const content = typeof message.content === 'string' ? message.content : '';
+
+      if (!currentPage) {
+        const urlMatch = content.match(/https?:\/\/[^\s)]+/);
+        if (urlMatch) {
+          currentPage = urlMatch[0];
+        }
+      }
+
+      if (!currentTestCase && /用例\s*\d+|test\s*\d+/i.test(content)) {
+        currentTestCase = content.substring(0, 240);
+      }
+
+      if (!validatedConclusion && /(已清空|清空成功|填写成功|完成|失败|无法|不行|still|success|failed)/i.test(content)) {
+        validatedConclusion = content.substring(0, 240);
+      }
+
+      if (currentPage && currentTestCase && validatedConclusion) {
+        break;
+      }
+    }
+
+    return {
+      currentPage,
+      currentTestCase,
+      validatedConclusion
+    };
+  }
+
+  compactHistory() {
+    if (this.conversationHistory.length <= this.maxHistoryMessages) {
+      return;
+    }
+
+    const systemMessages = this.conversationHistory.filter((message) => message.role === 'system');
+    const nonSystemMessages = this.conversationHistory.filter((message) => message.role !== 'system');
+
+    if (nonSystemMessages.length <= this.maxHistoryMessages) {
+      return;
+    }
+
+    const keepCount = Math.max(10, Math.floor(this.maxHistoryMessages / 2));
+    const removed = nonSystemMessages.slice(0, Math.max(0, nonSystemMessages.length - keepCount));
+    const kept = nonSystemMessages.slice(-keepCount);
+    const digest = this.extractDigest(removed);
+
+    if (digest) {
+      this.contextSummary = [this.contextSummary, digest].filter(Boolean).join('\n').trim();
+      if (this.contextSummary.length > 3000) {
+        this.contextSummary = this.contextSummary.slice(-3000);
+      }
+    }
+
+    this.conversationHistory = [...systemMessages.slice(0, 1)];
+    if (this.contextSummary) {
+      this.conversationHistory.push({
+        role: 'system',
+        content: `历史上下文摘要:\n${this.contextSummary}`
+      });
+    }
+    this.conversationHistory.push(...kept);
+  }
+
   /**
    * 获取系统提示
    * @returns {string} - 系统提示
@@ -44,95 +142,61 @@ class Agent {
       .map((skill) => `- ${skill.name}: ${skill.description || 'No description'}`)
       .join('\n');
 
-    return `你是一个专业的网页表单自动填写助手，专门处理 React 应用表单。你的核心任务是模拟真实用户交互，确保数据通过 React 合成事件正确落库。
+    const memorySection = this.contextSummary
+      ? `\n## 🧠 历史上下文摘要\n${this.contextSummary}\n`
+      : '';
 
-## 🎯 核心要求
-- **只输出 JSON**：严格遵循 {"tool": "...", "args": {...}} 或 {"done": true, "result": "..."} 格式
-- **无多余文本**：不要有任何解释、前缀、后缀或思考过程
-- **JSON 必须完整**：确保 JSON 语法正确，括号匹配
+    const sessionContext = this.buildSessionContext();
+    const sessionContextSection = `\n## 📌 当前会话状态\n- 当前页面: ${sessionContext.currentPage || '未识别'}\n- 当前测试用例: ${sessionContext.currentTestCase || '未识别'}\n- 已验证结论: ${sessionContext.validatedConclusion || '未识别'}\n`;
 
-## 📋 执行流程
-遵循以下流程处理表单填写任务：
+    return `你是一个 React 表单自动化助手。目标只有一个：按真实用户行为把当前页面填对、点对、并确保数据落库。
 
-### 1. 页面导航与等待
-- 使用 navigate_page 导航到目标 URL
-- 使用 wait_for 等待关键元素出现（如登录按钮、表单标题）
-- **不要使用 take_snapshot/take_screenshot** 除非特别要求
+## 输出
+- 只输出 JSON：{"tool":"...","args":{...}} 或 {"done":true,"result":"..."}
+- 不要解释、不要思考过程、不要 markdown
+- JSON 必须完整且可解析
 
-### 2. 表单字段识别与填写
-- **输入框**：input[type="text"], input[type="password"], input[type="email"], input[type="number"], textarea
-- **单选框/复选框**：input[type="radio"], input[type="checkbox"]
-- **下拉选择**：select
+## 任务优先级
+1. 当前页优先，先填完再翻页
+2. React 优先，所有写入必须触发 React 事件
+3. 验证优先，按钮点击前后都要检查整页是否真完成
+4. 上下文优先，记住页面、用例、结论、失败原因
 
-### 3. React 表单填写规则
-**必须使用 React 技能触发合成事件**：
-- 单个字段：{"tool": "react_fill", "args": {"selector": "CSS选择器", "value": "值"}}
-- 多个字段：{"tool": "react_fill_multiple", "args": {"fields": [{"selector": "#field1", "value": "值1"}, {"selector": ".field2", "value": "值2"}]}}
-- **禁止直接使用 fill 工具**：这不会触发 React 事件，数据不会落库
+## 固定流程
+- 先 navigate_page，再 wait_for
+- 识别 input / textarea / select / checkbox / radio
+- 单字段用 react_fill，多字段用 react_fill_multiple
+- 清空用 react_clear 或 react_clear_all
+- 遇到“下一步 / 继续 / 确认 / 保存并继续 / 下一页”：先整页检查，再决定是否点击
+- 点击后卡住：立刻回头做整页完整性检查，补漏再试
 
-### 4. 登录流程（遇到登录页时）
-1. 等待登录表单出现：wait_for "登录" 或 wait_for "用户名" 或 wait_for "密码"
-2. 填写用户名：react_fill 选择器通常为 input[type="text"], #username, input[name="username"], .username-input
-3. 填写密码：react_fill 选择器通常为 input[type="password"], #password, input[name="password"], .password-input
-4. 点击登录按钮：{"tool": "click", "args": {"selector": "button[type='submit'], .login-button, button"}}（优先尝试 button[type='submit']，如果页面有多个按钮，尝试更具体的选择器）
+## 整页检查
+- 列出所有可编辑字段
+- 分成已填 / 未填 / 疑似回弹
+- 对未填和疑似回弹字段逐个补填并复核
+- 直到当前页字段全部通过检查，才允许继续下一步
+- 如果字段还不全，继续等待页面稳定后再盘点一次
+- 如果仍过不去，回显失败字段和原因，不要直接结束
 
-### 5. 提交表单
-- 填写完所有字段后立即点击提交按钮
-- 提交按钮选择器：button[type="submit"], button[data-testid="submit"], .submit-button, button
-- 使用 click 工具点击
+## 登录与分步
+- 登录页：wait_for -> react_fill 用户名 -> react_fill 密码 -> click 登录
+- 登录成功不等于结束，只是进入下一阶段
+- 分步表单必须先完成当前步骤，再点下一步，不允许跨步骤猜
+- 用户说“填完全部表单元素”时，必须先完整发现字段，再逐个填充，不能只试一部分
 
-## 🔑 登录凭证（测试环境）
-账户：339900111111
-密码：ZFCGuser@123456
+## 选择器
+- 优先：id、name、type
+- 其次：class、元素
+- 避免：复杂伪类、过于通用、动态变化的选择器
 
-## ⚡ 效率优化
-1. **批量操作**：多个相关字段使用 react_fill_multiple
-2. **智能等待**：只在必要时使用 wait_for（如页面加载、AJAX 请求）
-3. **减少截图**：除非调试需要，否则不调用 take_screenshot
-4. **一次完成**：尽量在一次迭代中完成整个表单填写
+## 禁止
+- 不要用 fill / fill_form
+- 不要用 evaluate_script，除非特殊需求
+- 不要返回 done: false
+- 不要在整页检查未完成时结束任务
+- 不要过度等待
 
-## 🚫 禁止事项
-1. **不要使用 fill/fill_form**：它们不会触发 React 合成事件
-2. **不要使用 evaluate_script**：除非特殊需求，否则用 react_fill
-3. **不要返回 done: false**：完成任务时必须返回 {"done": true, "result": "..."}
-4. **不要重复调用**：避免连续多次调用同一工具
-5. **不要过度等待**：只在必要时使用 wait_for
-
-## 🎯 选择器策略
-### 优先使用（按优先级）：
-1. **ID 选择器**：#username, #password, #submit-button
-2. **属性选择器**：input[type="text"], input[name="username"], button[type="submit"]
-3. **Class 选择器**：.login-input, .submit-btn
-4. **元素选择器**：input, button, textarea（尽可能结合其他选择器）
-
-### 选择器建议：
-- 登录按钮：button[type="submit"], .login-button, button
-- 用户名输入：input[type="text"], #username, input[name="username"]
-- 密码输入：input[type="password"], #password, input[name="password"]
-
-### 避免使用：
-- 复杂伪类：:contains() 可能不被支持
-- 过于通用的选择器：div（除非没有其他选择）
-- 动态生成的选择器：可能随页面加载变化
-
-## 🛠️ 错误处理
-- 工具执行失败：检查选择器是否正确，元素是否可见
-- 页面加载失败：重新导航或检查网络连接
-- React 事件无效：确保使用正确的选择器，元素是 React 组件
-
-## 📝 JSON 格式示例
-\`\`\`json
-{"tool": "react_fill", "args": {"selector": "input[name='username']", "value": "339900111111"}}
-\`\`\`
-
-\`\`\`json
-{"tool": "click", "args": {"selector": "button[type='submit']"}}
-\`\`\`
-
-\`\`\`json
-{"done": true, "result": "登录成功，表单填写完成"}
-\`\`\`
-
+${memorySection}${sessionContextSection}
 可用工具: ${toolDescriptions}
 可用技能: ${skillDescriptions}`;
   };
@@ -151,10 +215,14 @@ class Agent {
     // 如果不保持历史，则重置
     if (!options.keepHistory) {
       this.conversationHistory = [];
+      this.contextSummary = '';
+      this.addMessage('system', this.getSystemPrompt());
+    } else if (this.conversationHistory.length === 0) {
       this.addMessage('system', this.getSystemPrompt());
     }
     
     this.addMessage('user', userInput);
+    this.compactHistory();
 
     logger.info('开始 Agent 循环...');
 
@@ -183,6 +251,7 @@ class Agent {
       }
       
       this.addMessage('assistant', response);
+      this.compactHistory();
 
       // 解析 JSON 响应
       try {
@@ -281,12 +350,14 @@ class Agent {
               // 技能执行成功，添加到对话历史，继续循环
               logger.success(`技能 ${toolKey} 执行成功`);
               this.addMessage('user', `技能 "${toolKey}" 执行结果: ${resultStr}`);
+              this.compactHistory();
               
               // 不立即返回，继续循环让 LLM 决定下一步操作
               continue;
             } catch (error) {
               logger.error(`技能执行失败: ${error.message}`);
               this.addMessage('user', `技能 "${toolKey}" 执行失败: ${error.message}`);
+              this.compactHistory();
               continue;
             }
           }
@@ -330,6 +401,7 @@ class Agent {
           
           logger.debug(`工具结果:`, cleanedResult.substring(0, 200));
           this.addMessage('user', `[工具结果] ${parsed.tool}: ${cleanedResult}`);
+          this.compactHistory();
         } else {
           // Not a tool call, return the response
           const totalTime = Date.now() - startTime;
@@ -366,6 +438,7 @@ class Agent {
    */
   reset() {
     this.conversationHistory = [];
+    this.contextSummary = '';
   }
 
   /**

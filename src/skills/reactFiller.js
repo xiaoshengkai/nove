@@ -1,21 +1,185 @@
 import mcpClient from '../core/mcpClient.js';
 import logger from '../utils/logger.js';
 
-function getNativeValueSetter(element) {
-  const inputSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
-  const textareaSetter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
-  return inputSetter || textareaSetter;
+function getPrototypeSetter(element, propertyName) {
+  let proto = Object.getPrototypeOf(element);
+
+  while (proto) {
+    const descriptor = Object.getOwnPropertyDescriptor(proto, propertyName);
+    if (descriptor?.set) {
+      return descriptor.set;
+    }
+    proto = Object.getPrototypeOf(proto);
+  }
+
+  return null;
+}
+
+function setReactValue(element, value) {
+  const setter = getPrototypeSetter(element, 'value');
+  if (!setter) {
+    throw new Error('Cannot get value setter');
+  }
+
+  setter.call(element, value);
+}
+
+function setReactChecked(element, checked) {
+  const setter = getPrototypeSetter(element, 'checked');
+  if (!setter) {
+    throw new Error('Cannot get checked setter');
+  }
+
+  setter.call(element, checked);
+}
+
+function dispatchReactEvents(element, options = {}) {
+  const { inputType = 'insertText', data = null, skipInput = false, skipChange = false } = options;
+
+  if (!skipInput) {
+    const inputEvent = typeof InputEvent === 'function'
+      ? new InputEvent('input', { bubbles: true, cancelable: true, composed: true, inputType, data })
+      : new Event('input', { bubbles: true, cancelable: true, composed: true });
+    element.dispatchEvent(inputEvent);
+  }
+
+  if (!skipChange) {
+    element.dispatchEvent(new Event('change', { bubbles: true, cancelable: true, composed: true }));
+  }
+
+  element.dispatchEvent(new Event('blur', { bubbles: true, cancelable: true, composed: true }));
+  element.blur();
 }
 
 function triggerReactEvents(element) {
-  const inputEvent = new Event('input', { bubbles: true });
-  const changeEvent = new Event('change', { bubbles: true });
-  const blurEvent = new Event('blur', { bubbles: true });
+  dispatchReactEvents(element);
+}
 
-  element.dispatchEvent(inputEvent);
-  element.dispatchEvent(changeEvent);
-  element.dispatchEvent(blurEvent);
-  element.blur();
+function getInputType(element) {
+  const type = (element.getAttribute('type') || element.type || '').toLowerCase();
+  return type;
+}
+
+function isTextLikeField(element) {
+  if (!element || !element.tagName) return false;
+
+  const tagName = element.tagName.toLowerCase();
+  if (tagName === 'textarea') return true;
+  if (tagName !== 'input') return false;
+
+  const type = getInputType(element);
+  return !['checkbox', 'radio', 'file', 'hidden', 'button', 'submit', 'reset', 'image'].includes(type);
+}
+
+function clearReactField(element) {
+  if (!element || element.disabled || element.readOnly) {
+    return { success: false, skipped: true, reason: 'disabled-or-readonly' };
+  }
+
+  const tagName = element.tagName.toLowerCase();
+
+  if (tagName === 'select') {
+    const previousValue = element.value;
+    const hasEmptyOption = Array.from(element.options || []).some(option => option.value === '');
+
+    if (element.multiple) {
+      Array.from(element.options || []).forEach(option => {
+        option.selected = false;
+      });
+    } else if (hasEmptyOption) {
+      setReactValue(element, '');
+    } else if (element.options && element.options.length > 0) {
+      element.selectedIndex = 0;
+    }
+
+    dispatchReactEvents(element, { skipInput: true });
+    return { success: true, value: element.value, previousValue };
+  }
+
+  if (tagName === 'input') {
+    const type = getInputType(element);
+
+    if (type === 'checkbox' || type === 'radio') {
+      if (element.checked) {
+        setReactChecked(element, false);
+        element.dispatchEvent(new Event('click', { bubbles: true, cancelable: true }));
+        dispatchReactEvents(element, { skipInput: true });
+      }
+      return { success: true, value: element.checked };
+    }
+
+    if (['file', 'button', 'submit', 'reset', 'image', 'hidden'].includes(type)) {
+      return { success: false, skipped: true, reason: `unsupported-input-type:${type}` };
+    }
+  }
+
+  const previousValue = element.value;
+  setReactValue(element, '');
+  dispatchReactEvents(element, { inputType: 'deleteContentBackward', data: null });
+  return { success: true, value: element.value, previousValue };
+}
+
+function describeElement(element) {
+  if (!element) return 'unknown';
+
+  const tagName = (element.tagName || '').toLowerCase();
+  const type = (element.getAttribute?.('type') || element.type || '').toLowerCase();
+  const name = element.name || '';
+  const id = element.id || '';
+  const placeholder = element.placeholder || '';
+  const label = element.labels && element.labels[0] ? element.labels[0].innerText.trim() : '';
+
+  return [tagName, type && `type=${type}`, id && `id=${id}`, name && `name=${name}`, label && `label=${label}`, placeholder && `placeholder=${placeholder}`]
+    .filter(Boolean)
+    .join(' | ');
+}
+
+function collectFieldTargets() {
+  const selector = 'input, textarea, select';
+  const elements = Array.from(document.querySelectorAll(selector));
+
+  return elements
+    .filter((element) => !element.disabled && !element.readOnly)
+    .map((element) => ({
+      element,
+      selector: element.id ? `#${CSS.escape(element.id)}` : element.name ? `${element.tagName.toLowerCase()}[name="${element.name.replace(/"/g, '\\"')}"]` : null,
+      description: describeElement(element)
+    }));
+}
+
+function validateFieldCleared(element) {
+  const tagName = element.tagName.toLowerCase();
+  if (tagName === 'select') {
+    if (element.multiple) {
+      return Array.from(element.selectedOptions || []).length === 0;
+    }
+    return element.value === '' || element.selectedIndex <= 0;
+  }
+
+  if (tagName === 'input') {
+    const type = getInputType(element);
+    if (type === 'checkbox' || type === 'radio') {
+      return element.checked === false;
+    }
+  }
+
+  return element.value === '';
+}
+
+function validateFieldFilled(element, expectedValue) {
+  const tagName = element.tagName.toLowerCase();
+  if (tagName === 'select') {
+    return element.value === expectedValue;
+  }
+
+  if (tagName === 'input') {
+    const type = getInputType(element);
+    if (type === 'checkbox' || type === 'radio') {
+      return element.checked === Boolean(expectedValue);
+    }
+  }
+
+  return element.value === expectedValue;
 }
 
 const reactFill = {
@@ -69,15 +233,26 @@ const reactFill = {
       }
 
       const [server, tool] = evalTool.split('/');
+      const selectorJson = JSON.stringify(selector);
+      const valueJson = JSON.stringify(value);
 
       const script = `() => {
-        var el = document.querySelector('${selector}');
-        if (!el) return { success: false, error: 'Element not found: ${selector}' };
-        el.value = '${value}';
-        el.dispatchEvent(new Event('input', { bubbles: true }));
-        el.dispatchEvent(new Event('change', { bubbles: true }));
-        el.dispatchEvent(new Event('blur', { bubbles: true }));
-        return { success: true, action: 'filled', selector: '${selector}', value: '${value}', elementValue: el.value };
+        const selector = ${selectorJson};
+        const value = ${valueJson};
+        const el = document.querySelector(selector);
+        if (!el) return { success: false, error: 'Element not found: ' + selector };
+        const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value')?.set
+          || Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set
+          || Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
+        if (!setter) return { success: false, error: 'Cannot get value setter' };
+        el.focus();
+        setter.call(el, value);
+        el.dispatchEvent(new Event('beforeinput', { bubbles: true, cancelable: true, composed: true }));
+        el.dispatchEvent(new InputEvent('input', { bubbles: true, cancelable: true, composed: true, inputType: 'insertText', data: value }));
+        el.dispatchEvent(new Event('change', { bubbles: true, cancelable: true, composed: true }));
+        el.dispatchEvent(new Event('blur', { bubbles: true, cancelable: true, composed: true }));
+        el.blur();
+        return { success: true, action: 'filled', selector, value, elementValue: el.value };
       }`;
 
       const result = await mcpClient.callTool(server, tool, { function: script });
@@ -128,29 +303,80 @@ const reactClear = {
       }
 
       const [server, tool] = evalTool.split('/');
+      const selectorJson = JSON.stringify(selector);
 
       const script = `() => {
-        const element = document.querySelector('${selector}');
+        const selector = ${selectorJson};
+        const element = document.querySelector(selector);
         if (!element) {
-          return { success: false, error: 'Element not found: ${selector}' };
+          return { success: false, error: 'Element not found: ' + selector };
         }
 
-        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set 
-          || Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
-        
-        if (!setter) {
-          return { success: false, error: 'Cannot get value setter' };
+        const tagName = element.tagName.toLowerCase();
+        const type = (element.getAttribute('type') || element.type || '').toLowerCase();
+
+        if (element.disabled || element.readOnly) {
+          return { success: false, skipped: true, reason: 'disabled-or-readonly', selector };
         }
 
         element.focus();
-        setter.call(element, '');
 
-        element.dispatchEvent(new Event('input', { bubbles: true }));
-        element.dispatchEvent(new Event('change', { bubbles: true }));
-        element.dispatchEvent(new Event('blur', { bubbles: true }));
+        if (tagName === 'select') {
+          const hasEmptyOption = Array.from(element.options || []).some(option => option.value === '');
+          if (element.multiple) {
+            Array.from(element.options || []).forEach(option => { option.selected = false; });
+          } else if (hasEmptyOption) {
+            const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), 'value')?.set;
+            if (!setter) return { success: false, error: 'Cannot get value setter', selector };
+            setter.call(element, '');
+          } else if (element.options && element.options.length > 0) {
+            element.selectedIndex = 0;
+          }
+
+          element.dispatchEvent(new Event('change', { bubbles: true, cancelable: true, composed: true }));
+          element.dispatchEvent(new Event('blur', { bubbles: true, cancelable: true, composed: true }));
+          element.blur();
+
+          return { success: true, cleared: true, value: element.value, selector };
+        }
+
+        if (tagName === 'input' && (type === 'checkbox' || type === 'radio')) {
+          if (element.checked) {
+            const checkedSetter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), 'checked')?.set;
+            if (!checkedSetter) return { success: false, error: 'Cannot get checked setter', selector };
+            checkedSetter.call(element, false);
+            element.dispatchEvent(new Event('click', { bubbles: true, cancelable: true, composed: true }));
+            element.dispatchEvent(new Event('change', { bubbles: true, cancelable: true, composed: true }));
+          }
+          element.dispatchEvent(new Event('blur', { bubbles: true, cancelable: true, composed: true }));
+          element.blur();
+          return { success: true, cleared: true, checked: element.checked, selector };
+        }
+
+        const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), 'value')?.set
+          || Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set
+          || Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
+
+        if (!setter) {
+          return { success: false, error: 'Cannot get value setter', selector };
+        }
+
+        if (typeof element.setSelectionRange === 'function' && typeof element.value === 'string') {
+          try {
+            element.setSelectionRange(0, element.value.length);
+          } catch (e) {
+            // ignore selection errors
+          }
+        }
+
+        setter.call(element, '');
+        element.dispatchEvent(new Event('beforeinput', { bubbles: true, cancelable: true, composed: true }));
+        element.dispatchEvent(new InputEvent('input', { bubbles: true, cancelable: true, composed: true, inputType: 'deleteContentBackward', data: null }));
+        element.dispatchEvent(new Event('change', { bubbles: true, cancelable: true, composed: true }));
+        element.dispatchEvent(new Event('blur', { bubbles: true, cancelable: true, composed: true }));
         element.blur();
 
-        return { success: true, cleared: true, value: element.value, selector: '${selector}' };
+        return { success: true, cleared: true, value: element.value, selector };
       }`;
 
       return await mcpClient.callTool(server, tool, { function: script });
@@ -196,6 +422,26 @@ const reactFillMultiple = {
         throw new Error('evaluate_script tool not found');
       }
 
+      const formatSummary = (label, payload) => {
+        const failedFields = Array.isArray(payload?.failedFields) ? payload.failedFields : [];
+        const total = Array.isArray(payload?.results) ? payload.results.length : failedFields.length;
+        const successCount = Math.max(0, total - failedFields.length);
+        const failedLines = failedFields.length
+          ? failedFields.map((item, index) => {
+              const reason = item.error || (item.success === false ? '未通过校验' : '未知原因');
+              const desc = item.description || item.selector || `字段${index + 1}`;
+              return `${index + 1}. ${desc} - ${reason}`;
+            }).join('\n')
+          : '无';
+
+        return {
+          total,
+          successCount,
+          failedCount: failedFields.length,
+          text: `${label}执行完成：共处理 ${total} 个字段，成功 ${successCount} 个，失败 ${failedFields.length} 个。\n失败字段：\n${failedLines}`
+        };
+      };
+
       if (!evalTool) {
         logger.warn('evaluate_script tool not found, falling back to standard fill');
         const [server, tool] = fillTool.split('/');
@@ -210,14 +456,35 @@ const reactFillMultiple = {
           }
         }
         
-        return { success: true, results, fallback: true };
+        const summary = formatSummary('逐字段填写', { results, failedFields: results.filter(item => item.success === false) });
+        return { success: true, results, fallback: true, summary: summary.text, failedCount: summary.failedCount, failedFields: results.filter(item => item.success === false) };
       }
 
       const [server, tool] = evalTool.split('/');
-
       const fieldsJson = JSON.stringify(fields);
 
       const script = `() => {
+        const getInputType = (element) => (element.getAttribute('type') || element.type || '').toLowerCase();
+        const describeElement = (element) => {
+          const tagName = (element.tagName || '').toLowerCase();
+          const type = getInputType(element);
+          const name = element.name || '';
+          const id = element.id || '';
+          const placeholder = element.placeholder || '';
+          const label = element.labels && element.labels[0] ? element.labels[0].innerText.trim() : '';
+          return [tagName, type && ('type=' + type), id && ('id=' + id), name && ('name=' + name), label && ('label=' + label), placeholder && ('placeholder=' + placeholder)]
+            .filter(Boolean)
+            .join(' | ');
+        };
+        const validateFieldFilled = (element, expectedValue) => {
+          const tagName = element.tagName.toLowerCase();
+          if (tagName === 'select') return element.value === expectedValue;
+          if (tagName === 'input') {
+            const type = getInputType(element);
+            if (type === 'checkbox' || type === 'radio') return element.checked === !!expectedValue;
+          }
+          return element.value === expectedValue;
+        };
         const fields = JSON.parse('${fieldsJson.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}');
         const results = [];
 
@@ -228,7 +495,8 @@ const reactFillMultiple = {
             continue;
           }
 
-          const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set 
+          const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), 'value')?.set 
+            || Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set 
             || Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
           
           if (!setter) {
@@ -240,15 +508,19 @@ const reactFillMultiple = {
           setter.call(element, '');
           setter.call(element, field.value);
 
-          element.dispatchEvent(new Event('input', { bubbles: true }));
-          element.dispatchEvent(new Event('change', { bubbles: true }));
-          element.dispatchEvent(new Event('blur', { bubbles: true }));
+          element.dispatchEvent(new Event('beforeinput', { bubbles: true, cancelable: true, composed: true }));
+          element.dispatchEvent(new InputEvent('input', { bubbles: true, cancelable: true, composed: true, inputType: 'insertText', data: field.value }));
+          element.dispatchEvent(new Event('change', { bubbles: true, cancelable: true, composed: true }));
+          element.dispatchEvent(new Event('blur', { bubbles: true, cancelable: true, composed: true }));
           element.blur();
 
-          results.push({ selector: field.selector, value: element.value, success: true });
+          const filledOk = validateFieldFilled(element, field.value);
+          results.push({ selector: field.selector, value: element.value, success: filledOk, expected: field.value, description: describeElement(element) });
         }
 
-        return { success: true, results };
+        const failed = results.filter(item => item.success === false);
+        const summary = formatSummary('逐字段填写', { results, failedFields: failed });
+        return { success: true, results, failedCount: failed.length, failedFields: failed, summary: summary.text };
       }`;
 
       return await mcpClient.callTool(server, tool, { function: script });
@@ -281,6 +553,26 @@ const reactClearAll = {
         throw new Error('evaluate_script tool not found');
       }
 
+      const formatSummary = (label, payload) => {
+        const failedFields = Array.isArray(payload?.failedFields) ? payload.failedFields : [];
+        const total = Array.isArray(payload?.details) ? payload.details.length : failedFields.length;
+        const successCount = Math.max(0, total - failedFields.length);
+        const failedLines = failedFields.length
+          ? failedFields.map((item, index) => {
+              const reason = item.error || (item.cleared === false ? '未通过校验' : '未知原因');
+              const desc = item.description || item.selector || `字段${index + 1}`;
+              return `${index + 1}. ${desc} - ${reason}`;
+            }).join('\n')
+          : '无';
+
+        return {
+          total,
+          successCount,
+          failedCount: failedFields.length,
+          text: `${label}执行完成：共处理 ${total} 个字段，成功 ${successCount} 个，失败 ${failedFields.length} 个。\n失败字段：\n${failedLines}`
+        };
+      };
+
       if (!evalTool) {
         logger.warn('evaluate_script tool not found, falling back to standard clear');
         const [server, tool] = clearTool.split('/');
@@ -301,59 +593,112 @@ const reactClearAll = {
           }
         }
         
-        return { success: true, results, fallback: true };
+        const failedFields = results.filter(item => item.success === false);
+        const summary = formatSummary('逐字段清空', { details: results, failedFields });
+        return { success: true, results, fallback: true, summary: summary.text, failedCount: summary.failedCount, failedFields };
       }
 
       const [server, tool] = evalTool.split('/');
 
       const script = `() => {
+        const getInputType = (element) => (element.getAttribute('type') || element.type || '').toLowerCase();
+        const describeElement = (element) => {
+          const tagName = (element.tagName || '').toLowerCase();
+          const type = getInputType(element);
+          const name = element.name || '';
+          const id = element.id || '';
+          const placeholder = element.placeholder || '';
+          const label = element.labels && element.labels[0] ? element.labels[0].innerText.trim() : '';
+          return [tagName, type && ('type=' + type), id && ('id=' + id), name && ('name=' + name), label && ('label=' + label), placeholder && ('placeholder=' + placeholder)]
+            .filter(Boolean)
+            .join(' | ');
+        };
+        const validateFieldCleared = (element) => {
+          const tagName = element.tagName.toLowerCase();
+          if (tagName === 'select') {
+            if (element.multiple) {
+              return Array.from(element.selectedOptions || []).length === 0;
+            }
+            return element.value === '' || element.selectedIndex <= 0;
+          }
+          if (tagName === 'input') {
+            const type = getInputType(element);
+            if (type === 'checkbox' || type === 'radio') return element.checked === false;
+          }
+          return element.value === '';
+        };
         let cleared = 0;
+        const results = [];
         
-        // 清除所有类型的 input（排除 hidden, checkbox, radio, file）
-        const inputs = document.querySelectorAll('input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="file"]), textarea');
-        
-        for (const element of inputs) {
+        const fields = Array.from(document.querySelectorAll('input, textarea, select'));
+
+        for (const element of fields) {
           try {
-            // 跳过只读或禁用的元素
-            if (element.readOnly || element.disabled) continue;
-            
-            const inputSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
-            const textareaSetter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
-            const setter = inputSetter || textareaSetter;
-            
-            if (setter) {
-              element.focus();
-              setter.call(element, '');
-              element.dispatchEvent(new Event('input', { bubbles: true }));
-              element.dispatchEvent(new Event('change', { bubbles: true }));
-              element.dispatchEvent(new Event('blur', { bubbles: true }));
+            if (element.disabled || element.readOnly) continue;
+
+            const tagName = element.tagName.toLowerCase();
+            const type = (element.getAttribute('type') || element.type || '').toLowerCase();
+
+            element.focus();
+
+            if (tagName === 'select') {
+              const hasEmptyOption = Array.from(element.options || []).some(option => option.value === '');
+              if (element.multiple) {
+                Array.from(element.options || []).forEach(option => { option.selected = false; });
+              } else if (hasEmptyOption) {
+                const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), 'value')?.set;
+                if (setter) setter.call(element, '');
+              } else if (element.options && element.options.length > 0) {
+                element.selectedIndex = 0;
+              }
+
+              element.dispatchEvent(new Event('change', { bubbles: true, cancelable: true, composed: true }));
+              element.dispatchEvent(new Event('blur', { bubbles: true, cancelable: true, composed: true }));
               element.blur();
               cleared++;
+              results.push({ selector: element.name || element.id || tagName, cleared: true, value: element.value });
+              continue;
             }
+
+            if (tagName === 'input' && (type === 'checkbox' || type === 'radio')) {
+              if (element.checked) {
+                const checkedSetter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), 'checked')?.set;
+                if (checkedSetter) checkedSetter.call(element, false);
+                element.dispatchEvent(new Event('click', { bubbles: true, cancelable: true, composed: true }));
+                element.dispatchEvent(new Event('change', { bubbles: true, cancelable: true, composed: true }));
+                cleared++;
+              }
+              element.dispatchEvent(new Event('blur', { bubbles: true, cancelable: true, composed: true }));
+              element.blur();
+              results.push({ selector: element.name || element.id || tagName, cleared: true, checked: element.checked });
+              continue;
+            }
+
+            const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), 'value')?.set
+              || Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set
+              || Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
+
+            if (!setter) continue;
+
+            const previousValue = element.value;
+            setter.call(element, '');
+            element.dispatchEvent(new Event('beforeinput', { bubbles: true, cancelable: true, composed: true }));
+            element.dispatchEvent(new InputEvent('input', { bubbles: true, cancelable: true, composed: true, inputType: 'deleteContentBackward', data: null }));
+            element.dispatchEvent(new Event('change', { bubbles: true, cancelable: true, composed: true }));
+            element.dispatchEvent(new Event('blur', { bubbles: true, cancelable: true, composed: true }));
+            element.blur();
+            const clearedOk = validateFieldCleared(element);
+            if (clearedOk) cleared++;
+            results.push({ selector: element.name || element.id || tagName, cleared: clearedOk, previousValue, value: element.value, description: describeElement(element) });
           } catch (e) {
             console.error('Error clearing element:', e);
+            results.push({ selector: element.name || element.id || element.tagName.toLowerCase(), cleared: false, error: e.message, description: describeElement(element) });
           }
         }
-        
-        // 清除 select 元素（选择第一个选项）
-        const selects = document.querySelectorAll('select');
-        for (const element of selects) {
-          try {
-            if (element.readOnly || element.disabled) continue;
-            if (element.options && element.options.length > 0) {
-              element.focus();
-              element.selectedIndex = 0;
-              element.dispatchEvent(new Event('change', { bubbles: true }));
-              element.dispatchEvent(new Event('blur', { bubbles: true }));
-              element.blur();
-              cleared++;
-            }
-          } catch (e) {
-            console.error('Error clearing select:', e);
-          }
-        }
-        
-        return { success: true, cleared: cleared + ' elements' };
+
+        const failed = results.filter(item => item.cleared === false);
+        const summary = formatSummary('逐字段清空', { details: results, failedFields: failed });
+        return { success: true, cleared: cleared + ' elements', failedCount: failed.length, failedFields: failed, details: results, summary: summary.text };
       }`;
 
       return await mcpClient.callTool(server, tool, { function: script });

@@ -102,6 +102,18 @@ async function initialize(options) {
       baseURL: process.env.GPT54_BASE_URL,
       model: process.env.GPT54_MODEL,
       provider: process.env.GPT54_PROVIDER || 'openai-compatible'
+    },
+    'gemini-flash-lite': {
+      apiKey: process.env.GEMINI_FLASH_LITE_API_KEY,
+      baseURL: process.env.GEMINI_FLASH_LITE_BASE_URL,
+      model: process.env.GEMINI_FLASH_LITE_MODEL,
+      provider: process.env.GEMINI_FLASH_LITE_PROVIDER || 'openai-compatible'
+    },
+    'gemini-pro': {
+      apiKey: process.env.GEMINI_PRO_API_KEY,
+      baseURL: process.env.GEMINI_PRO_BASE_URL,
+      model: process.env.GEMINI_PRO_MODEL,
+      provider: process.env.GEMINI_PRO_PROVIDER || 'openai-compatible'
     }
   };
 
@@ -141,6 +153,18 @@ async function initialize(options) {
       baseURL: process.env.GPT54_BASE_URL,
       model: process.env.GPT54_MODEL,
       provider: process.env.GPT54_PROVIDER || 'openai-compatible'
+    },
+    'gemini-flash-lite': {
+      apiKey: process.env.GEMINI_FLASH_LITE_API_KEY,
+      baseURL: process.env.GEMINI_FLASH_LITE_BASE_URL,
+      model: process.env.GEMINI_FLASH_LITE_MODEL,
+      provider: process.env.GEMINI_FLASH_LITE_PROVIDER || 'openai-compatible'
+    },
+    'gemini-pro': {
+      apiKey: process.env.GEMINI_PRO_API_KEY,
+      baseURL: process.env.GEMINI_PRO_BASE_URL,
+      model: process.env.GEMINI_PRO_MODEL,
+      provider: process.env.GEMINI_PRO_PROVIDER || 'openai-compatible'
     }
   };
 
