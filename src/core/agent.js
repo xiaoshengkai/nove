@@ -44,32 +44,40 @@ class Agent {
       .map((skill) => `- ${skill.name}: ${skill.description || 'No description'}`)
       .join('\n');
 
-    return `你是一个网页自动化 API 接口。
+    return `你是一个专业的网页表单自动填写助手。
 
-【强制要求】直接输出 JSON，不要有任何前缀、后缀或解释。
+【强制要求】只输出 JSON 格式的指令，不要有任何前缀、后缀或解释。
 
-输入->输出格式:
-用户: 你好
-输出: {"action": "respond", "message": "你好"}
+【你的任务】
+1. 直接开始填写表单，不需要先获取页面快照
+2. 页面加载需要时间，可以用 wait_for 等待元素出现
+3. 用 react_fill 填写每个表单字段
+4. 填写完成后点击确定/提交按钮
+5. 返回 {"done": true, "result": "填写完成"}
 
-用户: 访问百度
-输出: {"tool": "navigate", "args": {"url": "https://www.baidu.com"}}
+【登录凭证】
+账户：339900111111
+密码：ZFCGuser@123456
 
-用户: 填写 #name 为张三
-输出: {"tool": "react_fill", "args": {"selector": "#name", "value": "张三"}}
+【执行原则】
+1. 用 react_fill 填写表单字段
+2. 点击操作使用 click
+3. 填写完所有字段后立即点击确定按钮
+4. 完成后返回 done: true
 
-用户: 完成
-输出: {"done": true, "result": "ok"}
+【禁止事项】
+1. 不要返回 done: false
+2. 不要说"等待"或"获取快照"之类的废话
+3. 不要在 react_fill 成功后还继续调用 evaluate_script
+4. 不要连续多次调用同一技能
 
-只输出 JSON！
+【React 合成事件技能】
+- react_fill: 填写单个字段 {"tool": "react_fill", "args": {"selector": "#fieldId", "value": "值"}}
+- react_fill_multiple: 批量填写 {"tool": "react_fill_multiple", "args": {"fields": [{"selector": "#id1", "value": "值1"}, {"selector": "#id2", "value": "值2"}]}}
+- click: 点击元素 {"tool": "click", "args": {"selector": "button"}}
 
 可用工具: ${toolDescriptions}
-可用技能: ${skillDescriptions}
-
-规则:
-1. 账户 339900111111 密码 ZFCGuser@123456
-2. 用 react_fill/react_clear 触发合成事件
-3. 完成后点击确定`;
+可用技能: ${skillDescriptions}`;
   };
 
   /**
@@ -123,20 +131,52 @@ class Agent {
       try {
         let jsonStr = response.trim();
         
+        // 移除 [TOOL_CALL] 等 MCP 标记
+        jsonStr = jsonStr.replace(/\[TOOL_CALL\]/gi, '').replace(/\[\/TOOL_CALL\]/gi, '');
+        
         // 如果响应包含 markdown 代码块，提取 JSON
         if (jsonStr.includes('```json')) {
           jsonStr = jsonStr.split('```json')[1].split('```')[0];
         } else if (jsonStr.includes('```')) {
-          jsonStr = jsonStr.split('```')[1].split('```')[0];
+          const parts = jsonStr.split('```');
+          for (const part of parts) {
+            const trimmed = part.trim();
+            if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+              jsonStr = part;
+              break;
+            }
+          }
         }
         
-        // 找到第一个 { 和最后一个 }
+        // 找到第一个 { 和对应的 }
         const start = jsonStr.indexOf('{');
-        const end = jsonStr.lastIndexOf('}');
-        
-        if (start !== -1 && end !== -1 && end > start) {
-          jsonStr = jsonStr.substring(start, end + 1);
+        if (start === -1) {
+          throw new Error('无法在响应中找到有效的 JSON');
         }
+        
+        // 提取从第一个 { 开始的内容
+        jsonStr = jsonStr.substring(start);
+        
+        // 使用括号匹配找到第一个完整的 JSON 对象
+        let braceCount = 0;
+        let end = -1;
+        for (let i = 0; i < jsonStr.length; i++) {
+          if (jsonStr[i] === '{') {
+            braceCount++;
+          } else if (jsonStr[i] === '}') {
+            braceCount--;
+            if (braceCount === 0) {
+              end = i;
+              break;
+            }
+          }
+        }
+        
+        if (end === -1) {
+          throw new Error('无法在响应中找到有效的 JSON');
+        }
+        
+        jsonStr = jsonStr.substring(0, end + 1);
         
         const parsed = JSON.parse(jsonStr);
 
@@ -222,8 +262,17 @@ class Agent {
             resultStr = String(result);
           }
 
-          logger.debug(`工具结果:`, resultStr.substring(0, 200));
-          this.addMessage('user', `工具 "${parsed.tool}" 结果: ${resultStr}`);
+          const safeResultStr = resultStr.length > 1500 
+            ? resultStr.substring(0, 1500) + '...[已截断]' 
+            : resultStr;
+          
+          const cleanedResult = safeResultStr
+            .replace(/[{}\[\]]/g, ' ')  // 移除可能干扰 JSON 的括号
+            .replace(/\s+/g, ' ')        // 合并空白
+            .trim();
+          
+          logger.debug(`工具结果:`, cleanedResult.substring(0, 200));
+          this.addMessage('user', `[工具结果] ${parsed.tool}: ${cleanedResult}`);
         } else {
           // Not a tool call, return the response
           const totalTime = Date.now() - startTime;
@@ -234,6 +283,7 @@ class Agent {
         // 记录 JSON 解析失败次数
         this.jsonParseFailures = (this.jsonParseFailures || 0) + 1;
         logger.warn(`解析 JSON 响应失败 (${this.jsonParseFailures}):`, error.message);
+        logger.debug(`原始响应: ${response.substring(0, 500)}`);
         
         // 如果连续失败 3 次，直接返回响应
         if (this.jsonParseFailures >= 3) {
@@ -244,7 +294,7 @@ class Agent {
         }
         
         // 继续尝试，给出简短的错误提示
-        this.addMessage('user', `请返回 JSON 格式: {"tool": "工具名", "args": {}}`);
+        this.addMessage('user', `请返回纯 JSON 格式: {"tool": "工具名", "args": {}}，不要有其他文字`);
       }
     }
 

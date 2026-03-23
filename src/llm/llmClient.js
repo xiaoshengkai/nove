@@ -59,7 +59,8 @@ class LLMClient {
           temperature: options.temperature || this.temperature
         });
         
-        const content = response.data.choices[0]?.message?.content || '';
+        const message = response.data.choices[0]?.message || {};
+        const content = message.content || message.reasoning_content || '';
         logger.debug('收到 LLM 响应:', content.substring(0, 100) + '...');
         return content;
       } else {

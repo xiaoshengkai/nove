@@ -58,11 +58,12 @@ const reactFill = {
         logger.warn('evaluate_script tool not found, falling back to standard fill');
         const fillTool = toolKeys.find(k => k.includes('fill') || k.includes('input'));
         if (fillTool) {
-          return await mcpClient.callTool(
+          const result = await mcpClient.callTool(
             fillTool.split('/')[0],
             fillTool.split('/')[1],
             { selector, value }
           );
+          return { success: true, action: 'filled', selector, value, result };
         }
         throw new Error('No suitable tool found for form filling');
       }
@@ -71,15 +72,16 @@ const reactFill = {
 
       const script = `() => {
         var el = document.querySelector('${selector}');
-        if (!el) return { success: false, error: 'Element not found' };
+        if (!el) return { success: false, error: 'Element not found: ${selector}' };
         el.value = '${value}';
         el.dispatchEvent(new Event('input', { bubbles: true }));
         el.dispatchEvent(new Event('change', { bubbles: true }));
         el.dispatchEvent(new Event('blur', { bubbles: true }));
-        return { success: true, value: el.value };
+        return { success: true, action: 'filled', selector: '${selector}', value: '${value}', elementValue: el.value };
       }`;
 
-      return await mcpClient.callTool(server, tool, { function: script });
+      const result = await mcpClient.callTool(server, tool, { function: script });
+      return { ...result, action: 'react_fill_success', selector, value };
     } catch (error) {
       logger.error('React Fill error:', error.message);
       throw error;
@@ -188,9 +190,27 @@ const reactFillMultiple = {
 
       const toolKeys = mcpClient.getToolKeys();
       const evalTool = toolKeys.find(k => k.includes('evaluate_script') || k.includes('eval'));
+      const fillTool = toolKeys.find(k => k.includes('fill') || k.includes('input'));
+
+      if (!evalTool && !fillTool) {
+        throw new Error('evaluate_script tool not found');
+      }
 
       if (!evalTool) {
-        throw new Error('evaluate_script tool not found');
+        logger.warn('evaluate_script tool not found, falling back to standard fill');
+        const [server, tool] = fillTool.split('/');
+        const results = [];
+        
+        for (const field of fields) {
+          try {
+            const result = await mcpClient.callTool(server, tool, { selector: field.selector, value: field.value });
+            results.push({ selector: field.selector, value: field.value, success: true, result });
+          } catch (e) {
+            results.push({ selector: field.selector, success: false, error: e.message });
+          }
+        }
+        
+        return { success: true, results, fallback: true };
       }
 
       const [server, tool] = evalTool.split('/');
@@ -255,9 +275,33 @@ const reactClearAll = {
     try {
       const toolKeys = mcpClient.getToolKeys();
       const evalTool = toolKeys.find(k => k.includes('evaluate_script') || k.includes('eval'));
+      const clearTool = toolKeys.find(k => k.includes('clear'));
+
+      if (!evalTool && !clearTool) {
+        throw new Error('evaluate_script tool not found');
+      }
 
       if (!evalTool) {
-        throw new Error('evaluate_script tool not found');
+        logger.warn('evaluate_script tool not found, falling back to standard clear');
+        const [server, tool] = clearTool.split('/');
+        const results = [];
+        
+        const selectors = [
+          'input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="file"])',
+          'textarea',
+          'select'
+        ];
+        
+        for (const selector of selectors) {
+          try {
+            const result = await mcpClient.callTool(server, tool, { selector });
+            results.push({ selector, success: true, result });
+          } catch (e) {
+            results.push({ selector, success: false, error: e.message });
+          }
+        }
+        
+        return { success: true, results, fallback: true };
       }
 
       const [server, tool] = evalTool.split('/');

@@ -2,7 +2,7 @@
 
 **Nova** 是全新一代 AI-Agent 智能工具，通过自然语言指令驱动浏览器自动化填写网页表单，代表全新的造数方式。
 
-![Node.js](https://img.shields.io/badge/Node.js-18%2B-green)
+![Node.js](https://img.shields.io/badge/Node.js-20.19.0%2B-green)
 ![License](https://img.shields.io/badge/License-MIT-blue)
 
 ## 核心问题与解决方案
@@ -29,12 +29,18 @@ Nova 内置 React 合成事件触发器，模拟真实的用户交互行为，�
 
 ## 技术栈
 
-- **运行时**: Node.js 18+ (ES Modules)
+- **运行时**: Node.js 20.19.0 LTS+ (ES Modules)
 - **LLM**: PackyCode Claude / MiniMax-Text-01
 - **浏览器控制**: Chrome via chrome-devtools-mcp
 - **协议**: MCP (Model Context Protocol)
 
 ## 快速开始
+
+### 环境要求
+
+> ⚠️ **Node.js 版本要求**: 请升级至 **Node.js 20.19.0 LTS** 或更高版本。
+> 
+> 当前版本不满足要求？请前往 [nodejs.org](https://nodejs.org/) 下载最新 LTS 版本。
 
 ### 安装依赖
 

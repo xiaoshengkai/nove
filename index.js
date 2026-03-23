@@ -63,23 +63,82 @@ async function initialize(options) {
 
   logger.info('正在初始化 Nova CLI...');
 
+  const provider = process.env.LLM_PROVIDER || 'minimax';
+  const fallbackProvider = process.env.LLM_FALLBACK_PROVIDER || 'glm';
+
+  const providerMap = {
+    minimax: {
+      apiKey: process.env.MINIMAX_API_KEY,
+      baseURL: process.env.MINIMAX_BASE_URL,
+      model: process.env.MINIMAX_MODEL,
+      provider: 'minimax'
+    },
+    claude: {
+      apiKey: process.env.CLAUDE_API_KEY,
+      baseURL: process.env.CLAUDE_BASE_URL,
+      model: process.env.CLAUDE_MODEL,
+      provider: 'openai'
+    },
+    glm: {
+      apiKey: process.env.GLM_API_KEY,
+      baseURL: process.env.GLM_BASE_URL,
+      model: process.env.GLM_MODEL,
+      provider: 'openai-compatible'
+    },
+    deepseek: {
+      apiKey: process.env.DEEPSEEK_API_KEY,
+      baseURL: process.env.DEEPSEEK_BASE_URL,
+      model: process.env.DEEPSEEK_MODEL,
+      provider: 'openai'
+    },
+    'deepseek-reasoner': {
+      apiKey: process.env.DEEPSEEK_REASONER_API_KEY,
+      baseURL: process.env.DEEPSEEK_REASONER_BASE_URL,
+      model: process.env.DEEPSEEK_REASONER_MODEL,
+      provider: 'openai'
+    }
+  };
+
+  const fallbackMap = {
+    minimax: {
+      apiKey: process.env.MINIMAX_API_KEY,
+      baseURL: process.env.MINIMAX_BASE_URL,
+      model: process.env.MINIMAX_MODEL,
+      provider: 'minimax'
+    },
+    claude: {
+      apiKey: process.env.CLAUDE_API_KEY,
+      baseURL: process.env.CLAUDE_BASE_URL,
+      model: process.env.CLAUDE_MODEL,
+      provider: 'openai'
+    },
+    glm: {
+      apiKey: process.env.GLM_API_KEY,
+      baseURL: process.env.GLM_BASE_URL,
+      model: process.env.GLM_MODEL,
+      provider: 'openai-compatible'
+    },
+    deepseek: {
+      apiKey: process.env.DEEPSEEK_API_KEY,
+      baseURL: process.env.DEEPSEEK_BASE_URL,
+      model: process.env.DEEPSEEK_MODEL,
+      provider: 'openai'
+    },
+    'deepseek-reasoner': {
+      apiKey: process.env.DEEPSEEK_REASONER_API_KEY,
+      baseURL: process.env.DEEPSEEK_REASONER_BASE_URL,
+      model: process.env.DEEPSEEK_REASONER_MODEL,
+      provider: 'openai'
+    }
+  };
+
   // 主模型
-  const llm = new LLMClient({
-    apiKey: process.env.LLM_API_KEY,
-    baseURL: process.env.LLM_BASE_URL,
-    model: process.env.LLM_MODEL,
-    provider: process.env.LLM_PROVIDER || 'openai'
-  });
+  const llm = new LLMClient(providerMap[provider] || providerMap.minimax);
 
   // 备用模型（可选）
   let llmBackup = null;
-  if (process.env.LLM_FALLBACK_API_KEY) {
-    llmBackup = new LLMClient({
-      apiKey: process.env.LLM_FALLBACK_API_KEY,
-      baseURL: process.env.LLM_FALLBACK_BASE_URL,
-      model: process.env.LLM_FALLBACK_MODEL,
-      provider: process.env.LLM_FALLBACK_PROVIDER || 'openai'
-    });
+  if (fallbackProvider && fallbackProvider !== provider) {
+    llmBackup = new LLMClient(fallbackMap[fallbackProvider]);
 
     // 包装 chat 实现 fallback
     const originalChat = llm.chat.bind(llm);
