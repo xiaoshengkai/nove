@@ -96,6 +96,12 @@ async function initialize(options) {
       baseURL: process.env.DEEPSEEK_REASONER_BASE_URL,
       model: process.env.DEEPSEEK_REASONER_MODEL,
       provider: 'openai'
+    },
+    gpt54: {
+      apiKey: process.env.GPT54_API_KEY,
+      baseURL: process.env.GPT54_BASE_URL,
+      model: process.env.GPT54_MODEL,
+      provider: process.env.GPT54_PROVIDER || 'openai-compatible'
     }
   };
 
@@ -129,6 +135,12 @@ async function initialize(options) {
       baseURL: process.env.DEEPSEEK_REASONER_BASE_URL,
       model: process.env.DEEPSEEK_REASONER_MODEL,
       provider: 'openai'
+    },
+    gpt54: {
+      apiKey: process.env.GPT54_API_KEY,
+      baseURL: process.env.GPT54_BASE_URL,
+      model: process.env.GPT54_MODEL,
+      provider: process.env.GPT54_PROVIDER || 'openai-compatible'
     }
   };
 
