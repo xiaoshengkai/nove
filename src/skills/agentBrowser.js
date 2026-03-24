@@ -73,17 +73,28 @@ const reactFill = {
 
   handler: async (params) => {
     const { selector, ref, value } = params;
-    const target = selector || ref;
+    const target = selector || (ref ? '@' + ref : null);
 
     logger.debug('React Fill: Filling with event simulation', { target, value });
 
     if (!target) throw new Error('selector or ref is required');
     if (!value && value !== '') throw new Error('value is required');
 
+    let cssSelector = target;
+    if (target.startsWith('@')) {
+      const snapshotResult = await runAgentBrowser(['snapshot', '-i']);
+      const refNum = target.substring(1);
+      const refMatch = snapshotResult.match(new RegExp(`([a-z]+)\\s+\\[.*ref=${refNum}[^\\]]*\\]`));
+      if (refMatch) {
+        cssSelector = refMatch[1];
+      }
+      if (cssSelector === target) throw new Error(`Cannot resolve ref ${ref} to CSS selector`);
+    }
+
     const escapedValue = value.replace(/'/g, "\\'").replace(/\\/g, '\\\\');
     const jsCode = `
 (() => {
-const selector = '${target}';
+const selector = '${cssSelector}';
 const value = '${escapedValue}';
 const el = document.querySelector(selector);
 if (!el) return { success: false, error: 'Element not found: ' + selector };
@@ -137,8 +148,19 @@ const reactClear = {
 
     if (!target) throw new Error('selector or ref is required');
 
+    let cssSelector = target;
+    if (target.startsWith('@')) {
+      const snapshotResult = await runAgentBrowser(['snapshot', '-i']);
+      const refNum = target.substring(1);
+      const refMatch = snapshotResult.match(new RegExp(`([a-z]+)\\s+\\[.*ref=${refNum}[^\\]]*\\]`));
+      if (refMatch) {
+        cssSelector = refMatch[1];
+      }
+      if (cssSelector === target) throw new Error(`Cannot resolve ref ${ref} to CSS selector`);
+    }
+
     const jsCode = `
-const selector = '${selector}';
+const selector = '${cssSelector}';
 const element = document.querySelector(selector);
 if (!element) return { success: false, error: 'Element not found: ' + selector };
 
@@ -566,11 +588,247 @@ const browserWait = {
   }
 };
 
+const reactSelect = {
+  name: 'react_select',
+  description: '使用 agent-browser 选择下拉框选项，触发 React 合成事件确保数据落库',
+  category: 'browser',
+
+  parameters: {
+    type: 'object',
+    properties: {
+      selector: {
+        type: 'string',
+        description: 'CSS 选择器或 @ref'
+      },
+      ref: {
+        type: 'string',
+        description: '元素 ref (如 e20)'
+      },
+      value: {
+        type: 'string',
+        description: '要选择的值'
+      },
+      label: {
+        type: 'string',
+        description: '要选择的选项文本'
+      }
+    },
+    required: []
+  },
+
+  handler: async (params) => {
+    const { selector, ref, value, label } = params;
+    const target = selector || (ref ? '@' + ref : null);
+
+    logger.debug('React Select: Selecting option', { target, value, label });
+
+    if (!target) throw new Error('selector or ref is required');
+
+    let cssSelector = target;
+    if (target.startsWith('@')) {
+      const snapshotResult = await runAgentBrowser(['snapshot', '-i']);
+      const refMatch = snapshotResult.match(new RegExp(`([a-z]+)\\s+\\[.*ref=${ref}[^\\]]*\\]`));
+      if (refMatch) {
+        cssSelector = refMatch[1];
+      }
+      if (cssSelector === target) throw new Error(`Cannot resolve ref ${ref} to CSS selector`);
+    }
+
+    const escapedValue = (value || '').replace(/'/g, "\\'").replace(/\\/g, '\\\\');
+    const escapedLabel = (label || '').replace(/'/g, "\\'").replace(/\\/g, '\\\\');
+
+    const jsCode = `
+(() => {
+const selector = '${cssSelector}';
+const targetValue = '${escapedValue}';
+const targetLabel = '${escapedLabel}';
+const element = document.querySelector(selector);
+if (!element) return { success: false, error: 'Element not found: ' + selector };
+
+const tagName = element.tagName.toLowerCase();
+if (tagName !== 'select') return { success: false, error: 'Element is not a select' };
+
+element.focus();
+
+let optionToSelect = null;
+if (targetValue) {
+  optionToSelect = Array.from(element.options).find(opt => opt.value === targetValue);
+} else if (targetLabel) {
+  optionToSelect = Array.from(element.options).find(opt => opt.textContent.trim() === targetLabel || opt.textContent.includes(targetLabel));
+}
+
+if (!optionToSelect) return { success: false, error: 'Option not found', targetValue, targetLabel };
+
+optionToSelect.selected = true;
+
+const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), 'value')?.set;
+if (setter) setter.call(element, optionToSelect.value);
+
+element.dispatchEvent(new Event('change', { bubbles: true, cancelable: true, composed: true }));
+element.dispatchEvent(new Event('blur', { bubbles: true, cancelable: true, composed: true }));
+element.blur();
+
+return { success: true, action: 'selected', selector, value: element.value, text: element.options[element.selectedIndex]?.text };
+})();
+`.replace(/\n/g, ' ');
+
+    const result = await runAgentBrowser(['eval', '--stdin'], wrapJS(jsCode));
+    return { success: true, action: 'react_select_success', target, value, label, result };
+  }
+};
+
+const reactCheck = {
+  name: 'react_check',
+  description: '使用 agent-browser 选中复选框或单选框，触发 React 合成事件确保数据落库',
+  category: 'browser',
+
+  parameters: {
+    type: 'object',
+    properties: {
+      selector: {
+        type: 'string',
+        description: 'CSS 选择器或 @ref'
+      },
+      ref: {
+        type: 'string',
+        description: '元素 ref (如 e20)'
+      }
+    },
+    required: []
+  },
+
+  handler: async (params) => {
+    const { selector, ref } = params;
+    const target = selector || (ref ? '@' + ref : null);
+
+    logger.debug('React Check: Checking checkbox/radio', { target });
+
+    if (!target) throw new Error('selector or ref is required');
+
+    let cssSelector = target;
+    if (target.startsWith('@')) {
+      const snapshotResult = await runAgentBrowser(['snapshot', '-i']);
+      const refMatch = snapshotResult.match(new RegExp(`([a-z]+)\\s+\\[.*ref=${ref}[^\\]]*\\]`));
+      if (refMatch) {
+        cssSelector = refMatch[1];
+      }
+      if (cssSelector === target) throw new Error(`Cannot resolve ref ${ref} to CSS selector`);
+    }
+
+    const jsCode = `
+(() => {
+const selector = '${cssSelector}';
+const element = document.querySelector(selector);
+if (!element) return { success: false, error: 'Element not found: ' + selector };
+
+const tagName = element.tagName.toLowerCase();
+const type = (element.getAttribute('type') || element.type || '').toLowerCase();
+if (tagName !== 'input' || (type !== 'checkbox' && type !== 'radio')) {
+  return { success: false, error: 'Element is not a checkbox or radio' };
+}
+
+if (element.checked) return { success: true, action: 'already_checked', selector };
+
+element.focus();
+element.click();
+
+const checkedSetter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), 'checked')?.set;
+if (checkedSetter) checkedSetter.call(element, true);
+
+element.dispatchEvent(new Event('click', { bubbles: true, cancelable: true, composed: true }));
+element.dispatchEvent(new Event('change', { bubbles: true, cancelable: true, composed: true }));
+element.dispatchEvent(new Event('blur', { bubbles: true, cancelable: true, composed: true }));
+element.blur();
+
+return { success: true, action: 'checked', selector, checked: element.checked };
+})();
+`.replace(/\n/g, ' ');
+
+    const result = await runAgentBrowser(['eval', '--stdin'], wrapJS(jsCode));
+    return { success: true, action: 'react_check_success', target, result };
+  }
+};
+
+const reactUncheck = {
+  name: 'react_uncheck',
+  description: '使用 agent-browser 取消选中复选框或单选框，触发 React 合成事件确保数据落库',
+  category: 'browser',
+
+  parameters: {
+    type: 'object',
+    properties: {
+      selector: {
+        type: 'string',
+        description: 'CSS 选择器或 @ref'
+      },
+      ref: {
+        type: 'string',
+        description: '元素 ref (如 e20)'
+      }
+    },
+    required: []
+  },
+
+  handler: async (params) => {
+    const { selector, ref } = params;
+    const target = selector || (ref ? '@' + ref : null);
+
+    logger.debug('React Uncheck: Unchecking checkbox/radio', { target });
+
+    if (!target) throw new Error('selector or ref is required');
+
+    let cssSelector = target;
+    if (target.startsWith('@')) {
+      const snapshotResult = await runAgentBrowser(['snapshot', '-i']);
+      const refMatch = snapshotResult.match(new RegExp(`([a-z]+)\\s+\\[.*ref=${ref}[^\\]]*\\]`));
+      if (refMatch) {
+        cssSelector = refMatch[1];
+      }
+      if (cssSelector === target) throw new Error(`Cannot resolve ref ${ref} to CSS selector`);
+    }
+
+    const jsCode = `
+(() => {
+const selector = '${cssSelector}';
+const element = document.querySelector(selector);
+if (!element) return { success: false, error: 'Element not found: ' + selector };
+
+const tagName = element.tagName.toLowerCase();
+const type = (element.getAttribute('type') || element.type || '').toLowerCase();
+if (tagName !== 'input' || (type !== 'checkbox' && type !== 'radio')) {
+  return { success: false, error: 'Element is not a checkbox or radio' };
+}
+
+if (!element.checked) return { success: true, action: 'already_unchecked', selector };
+
+element.focus();
+element.click();
+
+const checkedSetter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), 'checked')?.set;
+if (checkedSetter) checkedSetter.call(element, false);
+
+element.dispatchEvent(new Event('click', { bubbles: true, cancelable: true, composed: true }));
+element.dispatchEvent(new Event('change', { bubbles: true, cancelable: true, composed: true }));
+element.dispatchEvent(new Event('blur', { bubbles: true, cancelable: true, composed: true }));
+element.blur();
+
+return { success: true, action: 'unchecked', selector, checked: element.checked };
+})();
+`.replace(/\n/g, ' ');
+
+    const result = await runAgentBrowser(['eval', '--stdin'], wrapJS(jsCode));
+    return { success: true, action: 'react_uncheck_success', target, result };
+  }
+};
+
 export default {
   reactFill,
   reactClear,
   reactFillMultiple,
   reactClearAll,
+  reactSelect,
+  reactCheck,
+  reactUncheck,
   browserNavigate,
   browserSnapshot,
   browserClick,

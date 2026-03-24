@@ -60,7 +60,7 @@
 
 1. 【页面访问】如果能直接进去用户提供的页面那就直接进去，如果碰到登陆页，那就输入用户提供的用户名和密码登录（用户没提供，询问要求用户提供后继续）！
 
-2. 【React合成事件】必须要用react的合成事件去触发（react_fill/react_clear/react_clear_all/react_fill_multiple），不然不会调用接口，不会真正把数据落库到页面！
+2. 【React合成事件】必须要用react的合成事件去触发（react_fill/react_clear/react_clear_all/react_fill_multiple/react_select/react_check/react_uncheck），不然不会调用接口，不会真正把数据落库到页面！
 
 3. 【点击确定】如果是填充页面，那么需要点击一下页面上的"确定"含义的按钮！
 
@@ -71,10 +71,10 @@
 
 ## 3. 已生成的代码/方案
 
-### 3.1 技能文件：`src/skills/reactFiller.js`
+### 3.1 技能文件：`src/skills/agentBrowser.js`
 
 ```javascript
-// 4个 React 表单处理技能
+// 7个 React 表单处理技能
 
 // react_fill - 单个字段填写
 // 使用 React 原生 value setter 并触发 input/change/blur 事件
@@ -87,6 +87,15 @@
 
 // react_clear_all - 清空所有表单
 // 遍历所有 input/textarea/select 元素并清空
+
+// react_select - 下拉框选择
+// 触发 change 事件确保数据落库
+
+// react_check - 选中复选框/单选框
+// 触发 click + change 事件
+
+// react_uncheck - 取消选中
+// 同样触发合成事件
 ```
 
 ### 3.2 Agent 提示词：`src/core/agent.js`

@@ -37,6 +37,9 @@ skillRegistry.registerMany([
   agentBrowserSkills.reactClear,
   agentBrowserSkills.reactFillMultiple,
   agentBrowserSkills.reactClearAll,
+  agentBrowserSkills.reactSelect,
+  agentBrowserSkills.reactCheck,
+  agentBrowserSkills.reactUncheck,
   // Agent-browser 命令技能 (直接调用 CLI)
   agentBrowserCmdSkills.agentBrowserCommand,
   agentBrowserCmdSkills.browserOpen,

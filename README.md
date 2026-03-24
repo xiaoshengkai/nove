@@ -105,8 +105,13 @@ node index.js --verbose run "任务描述"
 | `react_clear` | 清除单个字段 |
 | `react_fill_multiple` | 批量填写多个字段 |
 | `react_clear_all` | 清空所有表单字段 |
+| `react_select` | 下拉框选择 |
+| `react_check` | 选中复选框/单选框 |
+| `react_uncheck` | 取消选中复选框/单选框 |
 | `browser_navigate` | 页面导航 |
 | `browser_screenshot` | 页面截图 |
+| `browser_click` | 点击元素 |
+| `browser_wait` | 等待元素/条件 |
 
 ## 项目结构
 
