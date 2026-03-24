@@ -47,7 +47,12 @@ class LLMClient {
           temperature: options.temperature || this.temperature
         });
         
-        const content = response.data.content[0]?.text || '';
+        if (!response.data?.content?.[0]?.text) {
+          logger.error('Anthropic API 响应异常:', JSON.stringify(response.data).substring(0, 200));
+          throw new Error('Anthropic API 响应格式异常');
+        }
+        
+        const content = response.data.content[0].text;
         logger.debug('收到 LLM 响应:', content.substring(0, 100) + '...');
         return content;
       } else if (this.isMinimax) {
@@ -59,7 +64,12 @@ class LLMClient {
           temperature: options.temperature || this.temperature
         });
         
-        const message = response.data.choices[0]?.message || {};
+        if (!response.data?.choices?.[0]?.message) {
+          logger.error('MiniMax API 响应异常:', JSON.stringify(response.data).substring(0, 200));
+          throw new Error('MiniMax API 响应格式异常');
+        }
+        
+        const message = response.data.choices[0].message;
         const content = message.content || message.reasoning_content || '';
         logger.debug('收到 LLM 响应:', content.substring(0, 100) + '...');
         return content;
@@ -73,13 +83,21 @@ class LLMClient {
           ...options
         });
 
-        const content = response.data.choices[0]?.message?.content || '';
+        if (!response.data?.choices?.[0]?.message) {
+          logger.error('OpenAI API 响应异常:', JSON.stringify(response.data).substring(0, 200));
+          throw new Error('OpenAI API 响应格式异常');
+        }
+        
+        const content = response.data.choices[0].message.content || '';
         logger.debug('收到 LLM 响应:', content.substring(0, 100) + '...');
         
         return content;
       }
     } catch (error) {
       logger.error('LLM 请求失败:', error.message);
+      if (error.response?.data) {
+        logger.error('LLM 错误详情:', JSON.stringify(error.response.data).substring(0, 500));
+      }
       throw new Error(`LLM 请求失败: ${error.message}`);
     }
   }

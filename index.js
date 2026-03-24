@@ -19,19 +19,33 @@ dotenv.config();
 // Import skills
 import chromeSkills from './src/skills/chromeFiller.js';
 import readmeSkills from './src/skills/readmeGenerator.js';
-import reactSkills from './src/skills/reactFiller.js';
+import agentBrowserSkills from './src/skills/agentBrowser.js';
+import agentBrowserCmdSkills from './src/skills/agentBrowserCmd.js';
 
-// Register JS skills
+// Register JS skills (使用 agent-browser 替代 chrome-devtools-mcp)
 skillRegistry.registerMany([
-  chromeSkills.chromeFiller,
-  chromeSkills.navigateToUrl,
-  chromeSkills.clickElement,
   readmeSkills.readmeGenerator,
   readmeSkills.updateReadme,
-  reactSkills.reactFill,
-  reactSkills.reactClear,
-  reactSkills.reactFillMultiple,
-  reactSkills.reactClearAll
+  // Agent-browser 核心技能
+  agentBrowserSkills.browserNavigate,
+  agentBrowserSkills.browserSnapshot,
+  agentBrowserSkills.browserClick,
+  agentBrowserSkills.browserScreenshot,
+  agentBrowserSkills.browserWait,
+  // React 表单处理技能 (基于 agent-browser eval)
+  agentBrowserSkills.reactFill,
+  agentBrowserSkills.reactClear,
+  agentBrowserSkills.reactFillMultiple,
+  agentBrowserSkills.reactClearAll,
+  // Agent-browser 命令技能 (直接调用 CLI)
+  agentBrowserCmdSkills.agentBrowserCommand,
+  agentBrowserCmdSkills.browserOpen,
+  agentBrowserCmdSkills.browserFill,
+  agentBrowserCmdSkills.browserClickElement,
+  agentBrowserCmdSkills.browserSnapshotCmd,
+  agentBrowserCmdSkills.browserSelect,
+  agentBrowserCmdSkills.browserCheck,
+  agentBrowserCmdSkills.browserUncheck,
 ]);
 
 // Load skills from markdown files
@@ -200,15 +214,17 @@ async function initialize(options) {
   }
 
   skillRegistry.registerMany([
-    chromeSkills.chromeFiller,
-    chromeSkills.navigateToUrl,
-    chromeSkills.clickElement,
     readmeSkills.readmeGenerator,
     readmeSkills.updateReadme,
-    reactSkills.reactFill,
-    reactSkills.reactClear,
-    reactSkills.reactFillMultiple,
-    reactSkills.reactClearAll
+    agentBrowserSkills.browserNavigate,
+    agentBrowserSkills.browserSnapshot,
+    agentBrowserSkills.browserClick,
+    agentBrowserSkills.browserScreenshot,
+    agentBrowserSkills.browserWait,
+    agentBrowserSkills.reactFill,
+    agentBrowserSkills.reactClear,
+    agentBrowserSkills.reactFillMultiple,
+    agentBrowserSkills.reactClearAll,
   ]);
 
   return { llm };

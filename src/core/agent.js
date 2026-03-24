@@ -1,6 +1,22 @@
 import logger from '../utils/logger.js';
 import mcpClient from './mcpClient.js';
 import skillRegistry from './skillRegistry.js';
+import fs from 'fs/promises';
+import path from 'path';
+
+let agentBrowserSkillContent = '';
+
+async function loadAgentBrowserSkill() {
+  try {
+    const skillPath = path.join(process.cwd(), 'config/skills/agent-browser.md');
+    agentBrowserSkillContent = await fs.readFile(skillPath, 'utf-8');
+    logger.debug('Loaded agent-browser SKILL.md');
+  } catch (e) {
+    logger.debug('Could not load agent-browser SKILL.md:', e.message);
+  }
+}
+
+loadAgentBrowserSkill();
 
 /**
  * Agent - 核心编排逻辑
@@ -156,6 +172,20 @@ class Agent {
 - 不要解释、不要思考过程、不要 markdown
 - JSON 必须完整且可解析
 
+## ⚠️ 最高优先级：自动登录
+**每次执行任务开始时，第一步必须检查是否为登录页面！**
+
+1. 先执行 browser_snapshot 获取页面快照
+2. 检查快照中是否包含"登录"、"用户名"、"密码"等关键词
+3. **如果是登录页面，立即执行以下登录流程**：
+   - browser_fill(ref="e20", value="339900111111")  // 用户名
+   - browser_fill(ref="e26", value="ZFCGuser@123456")  // 密码  
+   - browser_click(ref="e21")  // 登录按钮
+   - browser_wait(5000)
+   - browser_snapshot  // 验证登录成功
+4. **登录成功后才继续执行用户任务**
+5. 不要跳过登录，不要在登录页面停留太久
+
 ## 任务优先级
 1. 当前页优先，先填完再翻页
 2. React 优先，所有写入必须触发 React 事件
@@ -163,12 +193,29 @@ class Agent {
 4. 上下文优先，记住页面、用例、结论、失败原因
 
 ## 固定流程
-- 先 navigate_page，再 wait_for
-- 识别 input / textarea / select / checkbox / radio
-- 单字段用 react_fill，多字段用 react_fill_multiple
-- 清空用 react_clear 或 react_clear_all
-- 遇到“下一步 / 继续 / 确认 / 保存并继续 / 下一页”：先整页检查，再决定是否点击
-- 点击后卡住：立刻回头做整页完整性检查，补漏再试
+- 先 browser_navigate，再 browser_snapshot 获取元素 refs
+- 识别 input / textarea / select / checkbox / radio / button
+
+## ⚠️ 重要：逐个处理，不要批量！
+- **每次只处理一个表单字段**
+- 填写完一个字段后，立即用 browser_snapshot 验证是否成功
+- 验证成功后再处理下一个字段
+- **禁止使用批量操作**（如 react_fill_multiple）
+- **禁止一次性填写多个字段**
+
+## 表单操作命令
+- 文本输入：用 browser_fill(ref="e1", value="内容") 或 agent-browser fill @e1 "内容"
+- 清空输入：用 browser_fill(ref="e1", value="") 填空字符串
+- 下拉选择：用 agent_browser_command(command="select @e1 选项值")
+- 复选框：用 agent_browser_command(command="check @e1") 勾选 或 "uncheck @e1" 取消
+- 单选框：用 browser_click(ref="e1") 点击选择
+- 按钮点击：用 browser_click(ref="e1") 或 agent-browser click @e1
+- 文本框：用 agent_browser_command(command="type @e1 内容") 模拟打字
+
+## 禁止
+- 不要用 MCP 工具，直接用技能
+- 不要返回 done: false
+- 不要在整页检查未完成时结束任务
 
 ## 整页检查
 - 列出所有可编辑字段
@@ -178,26 +225,34 @@ class Agent {
 - 如果字段还不全，继续等待页面稳定后再盘点一次
 - 如果仍过不去，回显失败字段和原因，不要直接结束
 
-## 登录与分步
-- 登录页：wait_for -> react_fill 用户名 -> react_fill 密码 -> click 登录
-- 登录成功不等于结束，只是进入下一阶段
+## 🔐 自动登录（最重要！）
+- **任何任务开始前**，先用 browser_snapshot 检查是否为登录页面
+- 如果是登录页面（出现用户名/密码输入框），**立即自动登录**：
+  - 账号：339900111111
+  - 密码：ZFCGuser@123456
+  - 流程：browser_snapshot -> browser_fill(ref="e20", value="339900111111") -> browser_fill(ref="e26", value="ZFCGuser@123456") -> browser_click(ref="e21") -> browser_wait(5000) -> browser_snapshot
+- 登录成功后再执行用户原本的任务
+- 不要跳过登录步骤直接执行其他操作
 - 分步表单必须先完成当前步骤，再点下一步，不允许跨步骤猜
-- 用户说“填完全部表单元素”时，必须先完整发现字段，再逐个填充，不能只试一部分
+- 用户说"填完全部表单元素"时，必须先完整发现字段，再逐个填充，不能只试一部分
 
 ## 选择器
-- 优先：id、name、type
-- 其次：class、元素
-- 避免：复杂伪类、过于通用、动态变化的选择器
+- 使用 agent-browser 的 @ref 格式（如 @e1, @e20）
+- 不要尝试用 CSS 选择器，ref 是最可靠的
 
 ## 禁止
-- 不要用 fill / fill_form
-- 不要用 evaluate_script，除非特殊需求
+- 不要用 MCP 工具，直接用技能
 - 不要返回 done: false
 - 不要在整页检查未完成时结束任务
 - 不要过度等待
 
+${agentBrowserSkillContent ? `
+
+## 📖 agent-browser 官方文档
+${agentBrowserSkillContent}
+
+` : ''}
 ${memorySection}${sessionContextSection}
-可用工具: ${toolDescriptions}
 可用技能: ${skillDescriptions}`;
   };
 
@@ -316,7 +371,27 @@ ${memorySection}${sessionContextSection}
         if (parsed.tool) {
           logger.info(`执行工具: ${parsed.tool}`);
 
-          // 首先尝试从 MCP 获取工具
+          // 首先尝试从技能注册表获取
+          if (skillRegistry.has(parsed.tool)) {
+            logger.info(`从技能注册表执行技能: ${parsed.tool}`);
+            try {
+              const result = await skillRegistry.execute(parsed.tool, parsed.args || {});
+              const resultStr = typeof result === 'object' ? JSON.stringify(result) : String(result);
+              logger.debug(`技能结果:`, resultStr.substring(0, 200));
+              
+              logger.success(`技能 ${parsed.tool} 执行成功`);
+              this.addMessage('user', `技能 "${parsed.tool}" 执行结果: ${resultStr}`);
+              this.compactHistory();
+              continue;
+            } catch (error) {
+              logger.error(`技能执行失败: ${error.message}`);
+              this.addMessage('user', `技能 "${parsed.tool}" 执行失败: ${error.message}`);
+              this.compactHistory();
+              continue;
+            }
+          }
+
+          // 然后尝试从 MCP 获取工具
           const toolKey = parsed.tool;
           let tool = mcpClient.getTool(toolKey);
 
@@ -337,29 +412,6 @@ ${memorySection}${sessionContextSection}
           if (!tool) {
             logger.warn(`未找到 MCP 工具: ${toolKey}, 尝试从技能注册表获取`);
             tool = mcpClient.getTool(`chromeMcp/${toolKey}`);
-          }
-
-          // 如果仍然没有，尝试从 skillRegistry 获取技能
-          if (!tool && skillRegistry.has(toolKey)) {
-            logger.info(`从技能注册表执行技能: ${toolKey}`);
-            try {
-              const result = await skillRegistry.execute(toolKey, parsed.args || {});
-              const resultStr = typeof result === 'object' ? JSON.stringify(result) : String(result);
-              logger.debug(`技能结果:`, resultStr.substring(0, 200));
-              
-              // 技能执行成功，添加到对话历史，继续循环
-              logger.success(`技能 ${toolKey} 执行成功`);
-              this.addMessage('user', `技能 "${toolKey}" 执行结果: ${resultStr}`);
-              this.compactHistory();
-              
-              // 不立即返回，继续循环让 LLM 决定下一步操作
-              continue;
-            } catch (error) {
-              logger.error(`技能执行失败: ${error.message}`);
-              this.addMessage('user', `技能 "${toolKey}" 执行失败: ${error.message}`);
-              this.compactHistory();
-              continue;
-            }
           }
 
           if (!tool) {
